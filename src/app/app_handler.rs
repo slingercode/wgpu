@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use winit::{
     application::ApplicationHandler,
     event::{KeyEvent, WindowEvent},
@@ -11,9 +13,11 @@ use crate::app::{App, renderer_context::RendererContext};
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let default_attributes = Window::default_attributes();
-        let window = Box::new(event_loop.create_window(default_attributes).unwrap());
+        let window = Arc::new(event_loop.create_window(default_attributes).unwrap());
 
-        self.renderer_ctx = Some(RendererContext::new(window));
+        let future_renderer_ctx = RendererContext::new(window);
+
+        self.renderer_ctx = Some(pollster::block_on(future_renderer_ctx).unwrap());
     }
 
     fn window_event(
@@ -22,14 +26,25 @@ impl ApplicationHandler for App {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        let render_ctx = match &mut self.renderer_ctx {
+        let renderer_ctx = match &mut self.renderer_ctx {
             Some(ctx) => ctx,
-            None => return,
+            None => {
+                event_loop.exit();
+                return;
+            }
         };
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => render_ctx.resize(size.width, size.height),
+            WindowEvent::Resized(size) => renderer_ctx.resize(size.width, size.height),
+            WindowEvent::RedrawRequested => {
+                renderer_ctx.update();
+
+                match renderer_ctx.redraw() {
+                    Ok(_) => {}
+                    Err(_) => event_loop.exit(),
+                }
+            }
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
